@@ -9,10 +9,11 @@ DOM 抓取书籍 id/title，同时通过 context 级网络拦截捕获书架接�
 （见 .env / AGENTS.md）。
 
 用法：
-    python fetch_shelf.py                 # 可见浏览器
-    python fetch_shelf.py --headless      # 无头（需已缓存登录态）
-    python fetch_shelf.py --sleep 5 --max-no-new 6
-    python fetch_shelf.py --no-enrich-author
+    python fetch_shelf.py --known-streak 120   # 最多重复 120 本即停（必填）
+    python fetch_shelf.py --known-streak 0     # 0 表示取全部，滚完整个书架
+    python fetch_shelf.py --known-streak 120 --headless   # 无头（需已缓存登录态）
+    python fetch_shelf.py --known-streak 120 --sleep 5 --max-no-new 6
+    python fetch_shelf.py --known-streak 120 --no-enrich-author
 """
 from __future__ import annotations
 
@@ -39,6 +40,7 @@ DEFAULT_OUT = os.path.join(DATA_DIR, "shelf_books.txt")
 READER_URL_TMPL = "https://weread.qq.com/web/reader/{book_id}"
 # 当前屏内连续这么多本已在本地书架，就不再往下翻。
 # 视口不足该本数时，按从上到下首次出现的顺序跨屏累计。0 表示滚完全部。
+# 仅在未显式传参时作为库函数 fetch_shelf() 的默认值；CLI 必须显式指定。
 DEFAULT_KNOWN_STREAK = 120
 
 _READER_ID_RE = re.compile(r"/reader/([A-Za-z0-9]+)")
@@ -740,7 +742,12 @@ async def enrich_authors_from_file(
     return books
 
 
-def main():
+def parse_args(argv=None):
+    """解析 CLI 参数。
+
+    ``--known-streak`` 必须显式指定（不传即报错），除非走 ``--enrich-only``
+    （该模式不滚书架，与重复阈值无关）。
+    """
     parser = argparse.ArgumentParser(description="抓取微信读书书架书籍列表")
     parser.add_argument("--headless", action="store_true",
                         help="无头模式（需已缓存登录态）")
@@ -753,10 +760,10 @@ def main():
     parser.add_argument("--max-scrolls", type=int, default=80,
                         help="懒加载最大滚动次数（默认 80，防止死循环）")
     parser.add_argument(
-        "--known-streak", type=int, default=DEFAULT_KNOWN_STREAK,
-        help=("当前屏内连续这么多本已在本地书架，或跨屏连续累计达到该值，"
-              "就停止继续翻页（默认 "
-              f"{DEFAULT_KNOWN_STREAK}；0 表示滚完全部）"),
+        "--known-streak", type=int, default=None,
+        help=("最多重复多少本：自上而下连续这么多本已在本地书架"
+              "（当前屏凑满，或视口较小时跨屏累计）就停止继续翻页。"
+              f"必须显式指定，建议 {DEFAULT_KNOWN_STREAK}；0 表示取全部（滚完整个书架）"),
     )
     parser.add_argument("--out", default=DEFAULT_OUT, help="输出 txt 路径（一行一条：ID,书名,作者）")
     parser.add_argument(
@@ -772,7 +779,17 @@ def main():
         help=("打开下一本缺作者详情前的间隔秒数"
               f"（默认 .env SLEEP_BOOK_DETAIL_INTERVAL={SLEEP_BOOK_DETAIL_INTERVAL}）"),
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.known_streak is None and not args.enrich_only:
+        parser.error(
+            "必须指定 --known-streak（最多重复多少本已收录的书就停止翻页；"
+            f"建议 {DEFAULT_KNOWN_STREAK}，0 表示取全部）"
+        )
+    return args
+
+
+def main():
+    args = parse_args()
     sleep_seconds = args.sleep if args.sleep is not None else SLEEP_SHELF_SCROLL
     author_interval = (
         args.author_interval if args.author_interval is not None

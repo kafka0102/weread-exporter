@@ -89,7 +89,7 @@ from export_precise import (
     turn_reader_page,
     wait_stable,
 )
-from fetch_shelf import is_reader_book_id
+from fetch_shelf import DEFAULT_KNOWN_STREAK, is_reader_book_id
 from weread_session import (
     ensure_logged_in,
     ensure_browser_window_size,
@@ -815,7 +815,10 @@ def parse_args(argv=None):
 
 def refresh_shelf(headless: bool) -> None:
     """刷新书架缓存 data/shelf_books.txt；失败抛错中止。"""
-    cmd = [sys.executable, "fetch_shelf.py"]
+    cmd = [
+        sys.executable, "fetch_shelf.py",
+        "--known-streak", str(DEFAULT_KNOWN_STREAK),
+    ]
     if headless:
         cmd.append("--headless")
     print("  ⟳ 更新书架缓存:", " ".join(cmd))

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import unittest
 
 from fetch_shelf import (
@@ -14,6 +16,7 @@ from fetch_shelf import (
     merge_books,
     merge_partial_shelf,
     observe_shelf_page,
+    parse_args,
     read_shelf_rows,
     sanitize_csv_field,
     write_shelf_books,
@@ -478,6 +481,28 @@ class TestBooksNeedingAuthorLookup(unittest.TestCase):
         ]
         self.assertEqual(
             [b["id"] for b in books_needing_author_lookup(books)], [_rid(1)])
+
+
+class TestParseArgsKnownStreak(unittest.TestCase):
+    """--known-streak（最多重复多少本）必须显式指定，0 表示取全部。"""
+
+    def test_missing_known_streak_is_rejected(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as ctx:
+                parse_args([])
+        self.assertNotEqual(ctx.exception.code, 0)
+        self.assertIn("--known-streak", err.getvalue())
+
+    def test_explicit_known_streak_is_honored(self):
+        self.assertEqual(parse_args(["--known-streak", "50"]).known_streak, 50)
+
+    def test_zero_means_take_everything(self):
+        self.assertEqual(parse_args(["--known-streak", "0"]).known_streak, 0)
+
+    def test_enrich_only_does_not_require_known_streak(self):
+        args = parse_args(["--enrich-only"])
+        self.assertTrue(args.enrich_only)
+        self.assertIsNone(args.known_streak)
 
 
 if __name__ == "__main__":
