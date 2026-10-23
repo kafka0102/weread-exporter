@@ -93,32 +93,34 @@ python download_images.py d31323b0813abaf26g0137c2
 ### 3. 抓取书架书籍列表
 
 ```bash
+# --known-streak 必填：最多重复多少本已收录的书就停止翻页
 # 可见浏览器（首次需扫码登录）；网页操作 sleep 见根目录 .env
-python fetch_shelf.py
-
-# 复用缓存登录，无头运行
-python fetch_shelf.py --headless
-
-# 调整滚动节奏（默认见 .env SLEEP_SHELF_SCROLL，连续 3 次无新书停止）
-python fetch_shelf.py --sleep 5 --max-no-new 6
-
-# 连续 120 本本地已有就停止翻页；0 表示滚完全部
 python fetch_shelf.py --known-streak 120
 
+# 复用缓存登录，无头运行
+python fetch_shelf.py --known-streak 120 --headless
+
+# 调整滚动节奏（默认见 .env SLEEP_SHELF_SCROLL，连续 3 次无新书停止）
+python fetch_shelf.py --known-streak 120 --sleep 5 --max-no-new 6
+
+# 0 表示取全部：一直滚到整个书架没有新书为止
+python fetch_shelf.py --known-streak 0
+
 # 跳过「作者为空时打开详情补全」
-python fetch_shelf.py --no-enrich-author
+python fetch_shelf.py --known-streak 120 --no-enrich-author
 
 # 临时覆盖详情补全间隔（默认 .env SLEEP_BOOK_DETAIL_INTERVAL=5）
-python fetch_shelf.py --author-interval 8
+python fetch_shelf.py --known-streak 120 --author-interval 8
 ```
 
+- `--known-streak` **必须显式指定**（不传直接报错提示），取值即「最多重复多少本」；只用 `--enrich-only` 补作者时不滚书架，无需该参数
 - 慢滚动触发懒加载（`/web/shelf/syncBook` 约每批 100 本），跨屏**累积** DOM reader id，避免只抓到首批
-- 本地 `shelf_books.txt` 已有的书按从上到下计数：当前屏里连续 120 本都已收录，或视口较小、跨屏把连续计数凑满 120，就不再往下滚。本次抓到的书和没翻到的旧书合并写回，避免半截结果覆盖整个书架。`--known-streak 0` 关闭该提前停止
+- 本地 `shelf_books.txt` 已有的书按从上到下计数：当前屏里连续 120 本都已收录，或视口较小、跨屏把连续计数凑满 120，就不再往下滚。本次抓到的书和没翻到的旧书合并写回，避免半截结果覆盖整个书架。`--known-streak 0` 关闭该提前停止，滚完整个书架
 - 默认 `--max-no-new 5`；书特别多时可加大 `--max-scrolls`
 - 每本书提取 `id`、`title`、`author`，存为 `data/shelf_books.txt`（一行一条，逗号分隔：ID,书名,作者；书名/作者中的逗号替换为空格）
 - 文件里历史遗留的脏行（首字段不是 reader book_id，如早期格式残留的 `主编,,`）在读取时丢弃（会打印 `🧹` 提示）、落盘前再清理一次，不会再被拿去打开无效的详情页
 - 书架页禁用 F12 不影响抓取：`id`/`title` 取自页面 DOM，`author` 优先取自拦截的书架接口；**仍为空时再打开阅读器详情补全**（已有作者的书不打开；相邻两本默认间隔 5s）
-- 参数：`--headless`、`--sleep` 滚动间隔、`--max-no-new`、`--known-streak`、`--out`、`--no-enrich-author`、`--author-interval`
+- 参数：`--known-streak`（必填，最多重复多少本；0=取全部）、`--headless`、`--sleep` 滚动间隔、`--max-no-new`、`--max-scrolls`、`--out`、`--no-enrich-author`、`--enrich-only`、`--author-interval`
 - 所有点击/跳转类等待见 `.env` / `AGENTS.md`（`SLEEP_*`）
 
 > 登录过期时 `--headless` 无法弹扫码页，去掉 `--headless` 重新扫一次即可。

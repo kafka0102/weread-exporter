@@ -46,7 +46,14 @@
 - 列表阶段（DOM + shelf API）已能取到 `author` 的书：**不要**再打开详情。
 - 仅当 `author` 为空时，才打开对应阅读器页补全作者。
 - 相邻两本详情之间必须间隔 `SLEEP_BOOK_DETAIL_INTERVAL`（默认 5 秒），避免过快连点。
-- 用户可用 `python fetch_shelf.py --no-enrich-author` 跳过补全；用 `--author-interval` 临时覆盖间隔。
+- 用户可用 `python fetch_shelf.py --known-streak 120 --no-enrich-author` 跳过补全；用 `--author-interval` 临时覆盖间隔。
+
+### 书架提前停页阈值（`--known-streak`）
+
+- 含义：**最多重复多少本**——自上而下连续这么多本已在本地 `shelf_books.txt` 即停止翻页；`0` 表示取全部（滚完整个书架）。
+- **必须显式指定**：`python fetch_shelf.py` 不带该参数直接报错退出（同 `export_precise.py --prefer-largest-screen` 的约定）；建议值 `DEFAULT_KNOWN_STREAK = 120`。
+- 唯一例外：`--enrich-only`（不滚书架、只补作者）无需该参数。
+- 其它脚本调用 `fetch_shelf.py` 时（如 `repair_empty_chapters.py --refresh-shelf`）必须显式带上该参数。
 
 ### 阅读器视口
 
