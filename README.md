@@ -35,7 +35,13 @@ playwright install chromium
 python export_precise.py https://weread.qq.com/web/reader/d31323b0813abaf26g0137c2 --prefer-largest-screen
 python export_precise.py d31323b0813abaf26g0137c2 --prefer-largest-screen
 
-# 单本强制重导（默认若 ~/data/weixin/books 已有同 id 的 json 则跳过）
+# 指定电子书类型：诗歌（默认，~/data/weixin/books）或文学（~/data/weixin/literature）
+# 下载前会同时排查诗歌和文学目录；任一目录已有同 id 的 json 就跳过
+python export_precise.py d31323b0813abaf26g0137c2 --book-type poetry --prefer-largest-screen
+python export_precise.py d31323b0813abaf26g0137c2 --book-type literature --prefer-largest-screen
+# 也接受中文：--type 诗歌 / --type 文学
+
+# 单本强制重导（默认若诗歌或文学目录已有同 id 的 json 则跳过）
 python export_precise.py d31323b0813abaf26g0137c2 --force --prefer-largest-screen
 
 # 临时调整阅读器视口；默认 0=自动匹配目标单屏（.env READER_VIEWPORT_WIDTH/HEIGHT，受 MAX 上限）
@@ -49,7 +55,7 @@ python export_precise.py d31323b0813abaf26g0137c2 --force-single-page --prefer-l
 # 需要插图时再下载（默认不下载图片）
 python export_precise.py d31323b0813abaf26g0137c2 --download-images --prefer-largest-screen
 
-# 指定 JSON 输出目录（默认 ~/data/weixin/books，可用 BOOKS_DIR 或 --out-dir 覆盖）
+# 指定 JSON 输出目录（默认按 --book-type 选择，可用 BOOKS_DIR / BOOKS_DIR_LITERATURE 或 --out-dir 覆盖）
 python export_precise.py d31323b0813abaf26g0137c2 --out-dir ~/data/weixin/books --prefer-largest-screen
 
 # 批量：不传 book_id，读取 data/new_books.txt 中尚未导出的书
@@ -57,6 +63,8 @@ python export_precise.py d31323b0813abaf26g0137c2 --out-dir ~/data/weixin/books 
 # data/forbid_books.txt 中的 weread ID 会被跳过（不算失败）
 python export_precise.py --prefer-largest-screen
 python export_precise.py --list data/new_books.txt --prefer-largest-screen
+# 批量导出文学类到文学目录（同样会检查诗歌目录里是否已下载）
+python export_precise.py --book-type literature --prefer-largest-screen
 
 # 无头导出（仅当 cache/browser_profile 已有登录信息时真正生效；否则回退有头）
 python export_precise.py d31323b0813abaf26g0137c2 --headless --prefer-largest-screen
@@ -74,7 +82,7 @@ python export_precise.py d31323b0813abaf26g0137c2 --fill-missing --prefer-larges
   续传前会核对中间产物与 `_catalog.json`（缺章过多、或最大章正文里独立成行混进其他目录标题），
   产物被污染时直接报错中止——**重抓前请把成品和 `output/<book_id>/` 一起删掉**，
   只删成品会让重跑直接复用旧 md（`--force` 也绕不过）
-- **全书成功后**才写入 `~/data/weixin/books/<book_id>_<书名>.json`（字段对齐 dedao/json：纯文本 content、`has_content`、空元数据键；可用 `BOOKS_DIR` / `--out-dir` 覆盖）
+- **全书成功后**才写入对应类型目录：诗歌 `~/data/weixin/books/`、文学 `~/data/weixin/literature/`（字段对齐 dedao/json：纯文本 content、`has_content`、空元数据键；可用 `BOOKS_DIR` / `BOOKS_DIR_LITERATURE` / `--out-dir` 覆盖）
 - 章切换后按该章字数动态等待：`ceil(字数/2000)*SLEEP_CHAPTER_PER_2K_CHARS`，夹在 `SLEEP_CHAPTER_MIN`–`SLEEP_CHAPTER_MAX`（默认 0.3–1 秒）
 - 默认不下载图片；需要时加 `--download-images`。正文 md 中间产物仍可含 `images/` 相对路径引用
 
@@ -194,8 +202,11 @@ data/
 ├── forbid_books.txt         # 禁止下载的 weread ID（每行一个；批量导出跳过，去重记 dup）
 └── new_books.txt            # 去重后的新书清单（批量导出输入）
 
-~/data/weixin/books/
-└── <book_id>_<书名>.json    # 兼容 dedao/json 的最终书稿（默认；BOOKS_DIR/--out-dir 可改）
+~/data/weixin/
+├── books/
+│   └── <book_id>_<书名>.json    # 诗歌类型（默认）；BOOKS_DIR/--out-dir 可改
+└── literature/
+    └── <book_id>_<书名>.json    # 文学类型；BOOKS_DIR_LITERATURE/--out-dir 可改
 ```
 
 JSON 顶层字段：`id, title, author, press, publication_date, isbn, word_count, body`；

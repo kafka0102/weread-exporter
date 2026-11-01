@@ -150,6 +150,40 @@ class TestBookJsonHelpers(unittest.TestCase):
             pending = book_json.filter_pending_books(books, out)
             self.assertEqual([b[0] for b in pending], ["a2"])
 
+    def test_filter_pending_checks_other_dirs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            poetry = root / "books"
+            literature = root / "literature"
+            poetry.mkdir()
+            literature.mkdir()
+            (literature / "a1_书A.json").write_text("{}", encoding="utf-8")
+            books = [("a1", "书A", "作者A"), ("a2", "书B", "作者B")]
+
+            pending = book_json.filter_pending_books(
+                books, poetry, other_dirs=[literature])
+            self.assertEqual([b[0] for b in pending], ["a2"])
+
+    def test_find_existing_book_json_in_any_prefers_order(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            poetry = root / "books"
+            literature = root / "literature"
+            poetry.mkdir()
+            literature.mkdir()
+            found_other = literature / "a1_书A.json"
+            found_other.write_text("{}", encoding="utf-8")
+            self.assertEqual(
+                book_json.find_existing_book_json_in_any(
+                    [poetry, literature], "a1"),
+                found_other,
+            )
+            self.assertTrue(
+                book_json.book_json_exists_in_any([poetry, literature], "a1"))
+            self.assertIsNone(
+                book_json.find_existing_book_json_in_any(
+                    [poetry, literature], "missing"))
+
     def test_load_forbid_book_ids(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

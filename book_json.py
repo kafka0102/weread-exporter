@@ -69,6 +69,33 @@ def find_existing_book_json(out_dir: str | Path, book_id: str) -> Path | None:
     return matches[0] if matches else None
 
 
+def book_json_exists_in_any(
+    dirs: Iterable[str | Path], book_id: str
+) -> bool:
+    """任一目录下已有 `{book_id}_*.json` 即为 True。"""
+    return find_existing_book_json_in_any(dirs, book_id) is not None
+
+
+def find_existing_book_json_in_any(
+    dirs: Iterable[str | Path], book_id: str
+) -> Path | None:
+    """按给定顺序返回第一个已存在 json 的路径；都没有则 None。"""
+    seen: set[Path] = set()
+    for raw in dirs:
+        root = Path(raw)
+        try:
+            key = root.expanduser().resolve()
+        except OSError:
+            key = root.expanduser()
+        if key in seen:
+            continue
+        seen.add(key)
+        found = find_existing_book_json(root, book_id)
+        if found is not None:
+            return found
+    return None
+
+
 def chapter_id_for_index(index: int) -> str:
     """1-based 章节序号 → ch_0001。"""
     if index < 1:
@@ -342,9 +369,12 @@ def iter_batch_book_ids(list_path: str | Path) -> list[tuple[str, str, str]]:
 def filter_pending_books(
     books: Iterable[tuple[str, str, str]],
     out_dir: str | Path,
+    *,
+    other_dirs: Iterable[str | Path] = (),
 ) -> list[tuple[str, str, str]]:
-    """剔除 out_dir 中已存在 json 的书。"""
-    return [b for b in books if not book_json_exists(out_dir, b[0])]
+    """剔除 out_dir（及 other_dirs）中已存在 json 的书。"""
+    dirs = [out_dir, *other_dirs]
+    return [b for b in books if not book_json_exists_in_any(dirs, b[0])]
 
 
 DEFAULT_FORBID_BOOKS = Path("data") / "forbid_books.txt"

@@ -21,12 +21,11 @@ from playwright.async_api import async_playwright
 
 import env_config  # noqa: F401  # 导入即加载 .env
 from book_json import (
-    book_json_exists,
     build_book_json_from_chapter_mds,
     chapter_sleep_seconds,
     filter_forbidden_books,
     filter_pending_books,
-    find_existing_book_json,
+    find_existing_book_json_in_any,
     iter_batch_book_ids,
     load_chapters_from_export_dir,
     parse_shelf_line,
@@ -34,6 +33,7 @@ from book_json import (
 )
 from env_config import (
     BOOKS_DIR,
+    BOOKS_DIR_LITERATURE,
     READER_FORCE_SINGLE_PAGE,
     READER_VIEWPORT_HEIGHT,
     READER_VIEWPORT_WIDTH,
@@ -63,6 +63,65 @@ from weread_session import (
 )
 
 DEFAULT_BOOKS_DIR = BOOKS_DIR
+
+# 电子书类型 → 成品 JSON 输出目录。诗歌沿用旧目录，文学使用独立目录。
+BOOK_TYPE_POETRY = "poetry"
+BOOK_TYPE_LITERATURE = "literature"
+BOOK_TYPE_DIRS = {
+    BOOK_TYPE_POETRY: Path(DEFAULT_BOOKS_DIR),
+    BOOK_TYPE_LITERATURE: Path(BOOKS_DIR_LITERATURE),
+}
+BOOK_TYPE_LABELS = {
+    BOOK_TYPE_POETRY: "诗歌",
+    BOOK_TYPE_LITERATURE: "文学",
+}
+_BOOK_TYPE_ALIASES = {
+    "poetry": BOOK_TYPE_POETRY,
+    "poem": BOOK_TYPE_POETRY,
+    "shige": BOOK_TYPE_POETRY,
+    "诗歌": BOOK_TYPE_POETRY,
+    "詩歌": BOOK_TYPE_POETRY,
+    "诗": BOOK_TYPE_POETRY,
+    "literature": BOOK_TYPE_LITERATURE,
+    "literary": BOOK_TYPE_LITERATURE,
+    "wenxue": BOOK_TYPE_LITERATURE,
+    "文学": BOOK_TYPE_LITERATURE,
+    "文學": BOOK_TYPE_LITERATURE,
+}
+
+
+def normalize_book_type(raw):
+    """把 CLI 传入的类型（中文/英文）归一化为 poetry / literature。"""
+    text = str(raw or "").strip().lower()
+    book_type = _BOOK_TYPE_ALIASES.get(text)
+    if book_type is None:
+        accepted = "、".join(("诗歌", "文学", BOOK_TYPE_POETRY, BOOK_TYPE_LITERATURE))
+        raise argparse.ArgumentTypeError(f"未知电子书类型：{raw}（可选：{accepted}）")
+    return book_type
+
+
+def book_type_dir(book_type):
+    """返回某类型的默认输出目录。"""
+    return BOOK_TYPE_DIRS[normalize_book_type(book_type)]
+
+
+def book_type_search_dirs(book_type=None):
+    """下载前排查“是否已下载”的目录：诗歌与文学两个目录都要看。"""
+    dirs = [book_type_dir(BOOK_TYPE_POETRY), book_type_dir(BOOK_TYPE_LITERATURE)]
+    if book_type is not None:
+        preferred = book_type_dir(book_type)
+        dirs.remove(preferred)
+        dirs.insert(0, preferred)
+    return dirs
+
+
+def describe_output_dir(path):
+    """把输出目录标成可读的类型名；自定义目录直接显示路径。"""
+    root = Path(path)
+    for book_type, default_dir in BOOK_TYPE_DIRS.items():
+        if root == Path(default_dir):
+            return BOOK_TYPE_LABELS[book_type]
+    return str(root)
 
 
 def format_elapsed(seconds):
@@ -6328,10 +6387,10 @@ def finalize_book_json(book_id, book_title, book_author, book_dir, out_dir):
     return path, book
 
 
-def load_shelf_meta(book_id, out_dir):
+def load_shelf_meta(book_id, out_dir, other_dirs=()):
     """补漏重建 JSON 时取书名/作者：优先已有成品 JSON，其次书架清单。"""
     try:
-        existing = find_existing_book_json(out_dir, book_id)
+        existing = find_existing_book_json_in_any([out_dir, *other_dirs], book_id)
     except Exception:
         existing = None
     if existing is not None:
@@ -6365,6 +6424,7 @@ async def export_one_book(
     book_id,
     *,
     out_dir=DEFAULT_BOOKS_DIR,
+    search_dirs=None,
     force=False,
     download_images=False,
     shelf_title="",
@@ -6380,8 +6440,16 @@ async def export_one_book(
     返回 ("skipped"|"ok", message)
     """
     out_dir = Path(out_dir)
-    if not force and book_json_exists(out_dir, book_id):
-        msg = f"已存在 JSON，跳过 {book_id}（使用 --force 可重导）"
+    if not force:
+        existing = find_existing_book_json_in_any(
+            [out_dir, *(search_dirs or [])], book_id)
+    else:
+        existing = None
+    if existing is not None:
+        msg = (
+            f"已存在 JSON（{describe_output_dir(existing.parent)}：{existing}），"
+            f"跳过 {book_id}（使用 --force 可重导）"
+        )
         print(f"  ⏭  {msg}")
         return "skipped", msg
 
@@ -6583,6 +6651,8 @@ async def export_batch(
     *,
     list_path=DEFAULT_NEW_BOOKS,
     out_dir=DEFAULT_BOOKS_DIR,
+    search_dirs=None,
+    book_type=None,
     force=False,
     download_images=False,
     book_interval=None,
@@ -6609,8 +6679,16 @@ async def export_batch(
                 print(f"    - {book_id}  {label}")
             else:
                 print(f"    - {book_id}")
-    pending = books if force else filter_pending_books(books, out_dir)
-    print(f"  清单 {len(books)} 本（已剔除禁止），待处理 {len(pending)} 本 → {out_dir}")
+    other_dirs = [d for d in (search_dirs or []) if Path(d) != out_dir]
+    pending = (
+        books if force
+        else filter_pending_books(books, out_dir, other_dirs=other_dirs)
+    )
+    type_hint = f"[{describe_output_dir(out_dir)}]" if book_type else ""
+    print(
+        f"  清单 {len(books)} 本（已剔除禁止），待处理 {len(pending)} 本 "
+        f"{type_hint}→ {out_dir}"
+    )
     if not pending:
         print("  没有待导出的书。")
         return 0
@@ -6620,6 +6698,7 @@ async def export_batch(
         status, msg = await export_one_book(
             book_id,
             out_dir=out_dir,
+            search_dirs=search_dirs,
             force=force,
             download_images=download_images,
             shelf_title=title,
@@ -6649,7 +6728,19 @@ def parse_args(argv=None):
     parser.add_argument(
         "--force",
         action="store_true",
-        help="即使默认 books 目录已存在同 id 的 JSON 也强制重导",
+        help="即使诗歌/文学目录已存在同 id 的 JSON 也强制重导",
+    )
+    parser.add_argument(
+        "--book-type",
+        "--type",
+        dest="book_type",
+        type=normalize_book_type,
+        default=BOOK_TYPE_POETRY,
+        metavar="{poetry,literature}",
+        help=(
+            "电子书类型：poetry/诗歌（默认）→ BOOKS_DIR；"
+            "literature/文学 → BOOKS_DIR_LITERATURE"
+        ),
     )
     parser.add_argument(
         "--download-images",
@@ -6663,8 +6754,12 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--out-dir",
-        default=str(DEFAULT_BOOKS_DIR),
-        help=f"JSON 输出目录（默认 {DEFAULT_BOOKS_DIR})",
+        default=None,
+        help=(
+            "JSON 输出目录（默认按 --book-type 选择："
+            f"诗歌 {BOOK_TYPE_DIRS[BOOK_TYPE_POETRY]}，"
+            f"文学 {BOOK_TYPE_DIRS[BOOK_TYPE_LITERATURE]}）"
+        ),
     )
     parser.add_argument(
         "--list",
@@ -6714,6 +6809,8 @@ def parse_args(argv=None):
         ),
     )
     args = parser.parse_args(argv)
+    if args.out_dir is None:
+        args.out_dir = str(book_type_dir(args.book_type))
     if args.prefer_largest_screen is None:
         parser.error(
             "必须指定 --prefer-largest-screen 或 --no-prefer-largest-screen"
@@ -6733,6 +6830,11 @@ def resolve_book_id(raw: str) -> str:
 async def async_main(argv=None):
     args = parse_args(argv)
     headless = resolve_headless(args.headless)
+    search_dirs = book_type_search_dirs(args.book_type)
+    print(
+        f"  📚 电子书类型: {BOOK_TYPE_LABELS[args.book_type]}"
+        f" → {args.out_dir}"
+    )
     if args.headless and headless:
         print("  🕶️  无头模式已启用（检测到 cache 登录信息）")
     force_single_page = (
@@ -6765,7 +6867,8 @@ async def async_main(argv=None):
             force_single_page=force_single_page,
             prefer_largest=prefer_largest,
         )
-        book_title, book_author = load_shelf_meta(book_id, args.out_dir)
+        book_title, book_author = load_shelf_meta(
+            book_id, args.out_dir, search_dirs)
         json_path, _book = finalize_book_json(
             book_id, book_title, book_author, book_dir, args.out_dir)
         print(f"  📦 json: {json_path}")
@@ -6779,6 +6882,7 @@ async def async_main(argv=None):
         status, msg = await export_one_book(
             book_id,
             out_dir=args.out_dir,
+            search_dirs=search_dirs,
             force=args.force,
             download_images=args.download_images,
             headless=headless,
@@ -6794,6 +6898,8 @@ async def async_main(argv=None):
     await export_batch(
         list_path=args.list_path,
         out_dir=args.out_dir,
+        search_dirs=search_dirs,
+        book_type=args.book_type,
         force=args.force,
         download_images=args.download_images,
         headless=headless,

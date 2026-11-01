@@ -84,8 +84,11 @@ load_dotenv()
 
 # --- 导出路径 ---
 # 兼容 JSON 书稿默认输出目录（export_precise.py --out-dir 可覆盖）
+# 诗歌类型沿用旧目录，文学类型单独一个目录；两者互不影响。
 DEFAULT_BOOKS_DIR_RAW = "~/data/weixin/books"
 BOOKS_DIR = env_path("BOOKS_DIR", DEFAULT_BOOKS_DIR_RAW)
+DEFAULT_BOOKS_DIR_LITERATURE_RAW = "~/data/weixin/literature"
+BOOKS_DIR_LITERATURE = env_path("BOOKS_DIR_LITERATURE", DEFAULT_BOOKS_DIR_LITERATURE_RAW)
 
 # 阅读器视口：0 表示自动匹配本机「最大单块屏幕」可用逻辑像素。
 # 多显示器时不会使用虚拟桌面并集（避免窗口又高又怪、落在笔记本小屏上）。

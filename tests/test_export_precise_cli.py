@@ -70,6 +70,46 @@ class TestExportPreciseCli(unittest.TestCase):
         import env_config
         self.assertEqual(export_precise.DEFAULT_BOOKS_DIR, env_config.BOOKS_DIR)
 
+    def test_parse_args_book_type_defaults_to_poetry_dir(self):
+        args = export_precise.parse_args(["--prefer-largest-screen"])
+        self.assertEqual(args.book_type, export_precise.BOOK_TYPE_POETRY)
+        self.assertEqual(
+            args.out_dir, str(export_precise.BOOK_TYPE_DIRS["poetry"]))
+
+    def test_parse_args_literature_type_uses_literature_dir(self):
+        args = export_precise.parse_args([
+            "--book-type", "literature", "--prefer-largest-screen",
+        ])
+        self.assertEqual(args.book_type, export_precise.BOOK_TYPE_LITERATURE)
+        self.assertEqual(
+            args.out_dir, str(export_precise.BOOK_TYPE_DIRS["literature"]))
+
+    def test_parse_args_accepts_chinese_book_type(self):
+        args = export_precise.parse_args([
+            "--type", "文学", "--prefer-largest-screen",
+        ])
+        self.assertEqual(args.book_type, export_precise.BOOK_TYPE_LITERATURE)
+        self.assertEqual(
+            args.out_dir, str(export_precise.BOOK_TYPE_DIRS["literature"]))
+
+    def test_parse_args_explicit_out_dir_wins_over_book_type(self):
+        args = export_precise.parse_args([
+            "--type", "文学", "--out-dir", "tmp/books",
+            "--prefer-largest-screen",
+        ])
+        self.assertEqual(args.out_dir, "tmp/books")
+
+    def test_parse_args_rejects_unknown_book_type(self):
+        with self.assertRaises(SystemExit):
+            export_precise.parse_args([
+                "--book-type", "unknown", "--prefer-largest-screen",
+            ])
+
+    def test_book_type_search_dirs_covers_both_types(self):
+        dirs = export_precise.book_type_search_dirs("literature")
+        self.assertEqual(dirs[0], export_precise.BOOK_TYPE_DIRS["literature"])
+        self.assertIn(export_precise.BOOK_TYPE_DIRS["poetry"], dirs)
+
     def test_resolve_book_id_from_url(self):
         self.assertEqual(
             export_precise.resolve_book_id("https://weread.qq.com/web/reader/abc123/"),
@@ -97,6 +137,29 @@ class TestExportPreciseCli(unittest.TestCase):
                     status, msg = await export_precise.export_one_book(
                         "bid", out_dir=out, force=False)
                     self.assertEqual(status, "skipped")
+                    rs.assert_not_called()
+        asyncio.run(run())
+
+    def test_export_one_skips_existing_in_other_type_dir(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                poetry = root / "books"
+                literature = root / "literature"
+                poetry.mkdir()
+                literature.mkdir()
+                (poetry / "bid_旧.json").write_text("{}", encoding="utf-8")
+                with mock.patch.object(
+                    export_precise, "run_session", new=mock.AsyncMock()
+                ) as rs:
+                    status, msg = await export_precise.export_one_book(
+                        "bid",
+                        out_dir=literature,
+                        search_dirs=[poetry, literature],
+                        force=False,
+                    )
+                    self.assertEqual(status, "skipped")
+                    self.assertIn("bid", msg)
                     rs.assert_not_called()
         asyncio.run(run())
 
@@ -171,6 +234,36 @@ class TestExportPreciseCli(unittest.TestCase):
                             list_path=lst, out_dir=out, force=False, book_interval=60)
                 # only a2 pending; single book => no interval sleep after last
                 self.assertEqual(sleeps, [])
+        asyncio.run(run())
+
+    def test_batch_skips_books_in_other_type_dir(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                lst = root / "new_books.txt"
+                lst.write_text("a1,书A,作A\na2,书B,作B\n", encoding="utf-8")
+                poetry = root / "books"
+                literature = root / "literature"
+                poetry.mkdir()
+                literature.mkdir()
+                (poetry / "a1_书A.json").write_text("{}", encoding="utf-8")
+                calls = []
+
+                async def fake_export(book_id, **kwargs):
+                    calls.append(book_id)
+                    return "ok", book_id
+
+                with mock.patch.object(
+                    export_precise, "export_one_book", side_effect=fake_export
+                ):
+                    await export_precise.export_batch(
+                        list_path=lst,
+                        out_dir=literature,
+                        search_dirs=[poetry, literature],
+                        force=False,
+                        book_interval=0,
+                    )
+                self.assertEqual(calls, ["a2"])
         asyncio.run(run())
 
     def test_batch_skips_forbidden_books(self):
