@@ -1,6 +1,6 @@
 ---
 name: dedupe-shelf-books
-description: 把 data/shelf_books.txt 与 data/forbid_books.txt、data/ebook-info.json、本地已导出目录（默认 ~/data/weixin/books）比对，按「归一化主书名 + 作者」判断重复，分别落到 data/dup_books.txt / data/new_books.txt。期刊/学刊括号内的期数、卷次、年份予以保留；同名同作者才算重复，同名异作者（不同选注者/版本）当新书；已下载的书绝不进 new_books.txt；书架前 500 本不在 forbid 里的一律当新书。优先运行 python dedupe_shelf_books.py（导出后也要再跑，才能把已下载 ID 从 new 迁到 dup；规则收紧后会把误判 dup 迁回 new）。触发：书架去重、找重复书/新书、生成 dup_books/new_books、剔除已下载。
+description: 把 data/shelf_books.txt 与 data/forbid_books.txt、data/ebook-info.json、本地已导出目录（默认 ~/data/weixin 下一层全部类型目录，不限于 books）比对，按「归一化主书名 + 作者」判断重复，分别落到 data/dup_books.txt / data/new_books.txt。期刊/学刊括号内的期数、卷次、年份予以保留；同名同作者才算重复，同名异作者（不同选注者/版本）当新书；已下载的书绝不进 new_books.txt；书架前 500 本不在 forbid 里的一律当新书。优先运行 python dedupe_shelf_books.py（导出后也要再跑，才能把已下载 ID 从 new 迁到 dup；规则收紧后会把误判 dup 迁回 new）。触发：书架去重、找重复书/新书、生成 dup_books/new_books、剔除已下载。
 ---
 
 # Skill: 书架书去重
@@ -18,6 +18,8 @@ python dedupe_shelf_books.py
 python dedupe_shelf_books.py --dry-run
 # 关闭「书架前 500 本」规则：
 python dedupe_shelf_books.py --head-new-count 0
+# 只扫某一个类型目录（仍包含该目录的下一层子目录）：
+python dedupe_shelf_books.py --books-dir ~/data/weixin/books
 ```
 
 ## 文件
@@ -27,19 +29,19 @@ python dedupe_shelf_books.py --head-new-count 0
 | `data/shelf_books.txt` | 输入：书架 | 每行 `ID,书名,作者名` |
 | `data/forbid_books.txt` | 输入：禁止下载 | 每行 weread bookId（可 `ID,书名,作者`，只取 ID） |
 | `data/ebook-info.json` | 输入：电子书库 | JSON 数组；用 `bookName` + `authorName`（**同名同作者才算重复**） |
-| `~/data/weixin/books/`（或 `BOOKS_DIR`） | 输入：本地已导出 | 文件名 `{weread_id}_书名.json`，按 `_` 前 ID 匹配 |
+| `~/data/weixin/`（或 `WEIXIN_DIR`） | 输入：本地已导出 | 扫描该目录**下一层每个子目录**里的 `{weread_id}_书名.json`（`books/`、`literature/`，以及以后新增的类型目录）；按 `_` 前 ID 匹配 |
 | `data/dup_books.txt` | 输出：重复/禁止/已下载 | `ID,书名,作者名`，**追加** |
 | `data/new_books.txt` | 输出：新书 | 同上，**追加**（迁移清理时会重写） |
 
 > ebook-info 的 `id` 与 weread bookId **不可互通**。  
-> 本地 books 文件名前缀 **就是** weread bookId，按 ID 精确匹配。
+> 各类型目录里 JSON 文件名前缀 **就是** weread bookId，按 ID 精确匹配。任一类型目录命中即算已下载。
 
 ## 匹配规则（脚本已实现）
 
 对每本未处理过的书架书，按优先级：
 
 1. **forbid**：shelf `ID` ∈ `forbid_ids` → **dup**
-2. **downloaded**：shelf `ID` ∈ 本地 `*.json` 文件名前缀 → **dup**（**已下载的书绝不进 `new_books.txt`**）
+2. **downloaded**：shelf `ID` ∈ `~/data/weixin/` 自身或其下一层任一类型目录里的 `*.json` 文件名前缀 → **dup**（**已下载的书绝不进 `new_books.txt`**）
 3. **ebook-info**：**归一化主书名**与库中 `bookName` 相同，**且作者对得上** → **dup**
 4. **shelf-title-dup**：存在**更早**的「同名 + 同作者」条目 → **dup**（「更早」按**书架顺序**：
    书架上前面的那本留 new，后面的进 dup；不在书架上的历史条目一律算更早）
@@ -70,7 +72,7 @@ python dedupe_shelf_books.py --head-new-count 0
 | 书架内 `词品` 甲 / `词品（珍藏本）` 甲 | —— | 第二本 **dup**（`shelf-title-dup`） |
 | 书架内 `池北偶谈` 王士禛 / `池北偶谈` 王士祯 | —— | 同一本书 → 第二本 **dup** |
 | 书架内 `池北偶谈` 王士祯（已下载）/ 同书另一 ID | —— | 已下载那本 dup；另一本被它占位 → **dup** |
-| `李太白全集` | 本地已有 `*.json` | **dup**（`downloaded`，已下载不进 new） |
+| `李太白全集` | `books/`、`literature/` 或任一新增类型目录里已有 `*.json` | **dup**（`downloaded`，已下载不进 new） |
 
 ### 例外：书架前 500 本一律当新书（`new-head`）
 
@@ -122,11 +124,11 @@ python dedupe_shelf_books.py --head-new-count 0
 | `乐府学（第十一辑）` | ebook `乐府学（第11辑）` | **dup**（期数等同） |
 | `唐代文学研究年鉴（2016）` | ebook `唐代文学研究年鉴（2023）` | **new**（年份不同） |
 | `王维诗选` / 王志清 | ebook `王维诗选` / 陈铁民 选注 | **new**（`new-diff-author`） |
-| `词品`（书架第 300 本） | 本地已有 `*.json` | **dup**（`downloaded`，已下载不进 new） |
+| `词品`（书架第 300 本） | 任一类型目录已有 `*.json` | **dup**（`downloaded`，已下载不进 new） |
 
 ## 处理流程（与脚本一致）
 
-1. 读 `shelf_books.txt`、`forbid_books.txt`、本地 books 目录、`ebook-info.json`
+1. 读 `shelf_books.txt`、`forbid_books.txt`、`~/data/weixin/` 下一层每个类型目录、`ebook-info.json`
 2. 建**占用表** `build_occupied()`：书架 + `dup_books` + `new_books` 的所有条目，每条带一个
    **顺序键**（书架上的书 = `(1, 书架位置)`；不在书架上的历史条目 = `(0, 文件行号)`，一律更早）
 3. **回扫 new_books**：按当前规则（forbid / 本地已下载 / 同名同作者命中 ebook-info / 被更早的
@@ -149,7 +151,7 @@ python dedupe_shelf_books.py --head-new-count 0
 
 `data/new_books.txt` **不会**在 `export_precise.py` 成功写出 JSON 后自动删行。
 
-批量导出运行时会跳过 `BOOKS_DIR` 里已有同 ID 的书，但**清单文件本身保持原样**。
+批量导出不会改写 `new_books.txt`。去重把 `~/data/weixin/`（`WEIXIN_DIR`）下一层每个类型目录里的 `{id}_*.json` 都当成已下载，不限于 `books/`。
 因此：
 
 1. 生成清单：`python dedupe_shelf_books.py`
@@ -162,7 +164,8 @@ python dedupe_shelf_books.py --head-new-count 0
 ## 边界
 
 - 缺 `shelf_books.txt` 或 `ebook-info.json` → 中止并提示，不要空写结果
-- 缺 `forbid_books.txt` 或本地 books 目录 → 不中止，当空集
+- 缺 `forbid_books.txt` 或本地导出根目录（`WEIXIN_DIR`）→ 不中止，当空集。根目录在则扫描其下一层全部非隐藏子目录；某一类型目录为空不影响其它目录。只扫一层，不把类型目录里的更深层文件算成已下载
+- 成品写到 `~/data/weixin/` 之外时，用 `--books-dir` 指向那个根目录（同样扫描它的下一层子目录）
 - **只追加** dup/new（迁移清理 new 时例外会重写）
 - 空书名不参与书名占用（无法归一化出 key）
 - **空书名残行直接跳过**：`shelf_books.txt` 里被换行拆散的残行（如 `编,,`、`副主编,,`）不参与判重、也不写进 dup/new，脚本会汇报跳过条数

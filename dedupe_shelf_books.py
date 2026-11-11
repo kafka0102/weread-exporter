@@ -15,7 +15,9 @@
 判定优先级：
 
 1. forbid（禁止下载）
-2. 本地已下载（`BOOKS_DIR` 里已有 `{id}_*.json`）——**已下载的书永远不进 new_books.txt**
+2. 本地已下载（`WEIXIN_DIR` 下一层每个类型目录里已有 `{id}_*.json`，
+   默认 ~/data/weixin，含 books / literature 及以后新增的目录）
+   ——**已下载的书永远不进 new_books.txt**
 3. ebook-info 同名 + 作者对得上 → dup
 4. 书架内更早的同名同作者条目 → dup
 5. 书架前 HEAD_NEW_COUNT 本（默认 500，按 shelf_books.txt 顺序）→ new
@@ -25,7 +27,8 @@
     python dedupe_shelf_books.py
     python dedupe_shelf_books.py --dry-run
     python dedupe_shelf_books.py --head-new-count 0   # 关闭前 N 本规则
-    BOOKS_DIR=~/data/weixin/books python dedupe_shelf_books.py
+    python dedupe_shelf_books.py --books-dir ~/data/weixin/books  # 只扫一个类型目录
+    WEIXIN_DIR=~/data/weixin python dedupe_shelf_books.py
 """
 from __future__ import annotations
 
@@ -38,7 +41,7 @@ import warnings
 from pathlib import Path
 
 import env_config  # noqa: F401  # 导入即加载 .env
-from env_config import BOOKS_DIR
+from env_config import WEIXIN_DIR
 
 try:  # 作者繁简归一：装了 zhconv 就更准，没装则退回「只差一个字」的容错
     with warnings.catch_warnings():
@@ -312,16 +315,40 @@ def load_forbid_ids(path: Path) -> set[str]:
 
 
 def load_downloaded_ids(books_dir: Path) -> set[str]:
-    """扫描 `{weread_id}_*.json`，取第一个 `_` 前的 id。"""
-    if not books_dir.is_dir():
-        return set()
+    """扫描 root 及下一层子目录的 `{weread_id}_*.json`，取第一个 `_` 前的 id。
+
+    默认 root 是 ~/data/weixin：books、literature，以及以后新增的类型目录都会扫到。
+    只扫一层；类型目录里的成品 JSON 是平铺的。
+    """
     ids: set[str] = set()
-    for p in books_dir.glob("*.json"):
+    for directory in iter_download_dirs(books_dir):
+        ids.update(_ids_from_json_names(directory))
+    ids.discard("")
+    return ids
+
+
+def iter_download_dirs(root: Path) -> list[Path]:
+    """已导出 JSON 所在目录：root 自身，以及下一层每个非隐藏子目录。"""
+    if not root.is_dir():
+        return []
+    dirs = [root]
+    for child in sorted(root.iterdir(), key=lambda p: p.name):
+        if child.is_dir() and not child.name.startswith("."):
+            dirs.append(child)
+    return dirs
+
+
+def _ids_from_json_names(directory: Path) -> set[str]:
+    ids: set[str] = set()
+    if not directory.is_dir():
+        return ids
+    for p in directory.glob("*.json"):
         name = p.name
         if "_" not in name:
             continue
-        ids.add(name.split("_", 1)[0].strip())
-    ids.discard("")
+        book_id = name.split("_", 1)[0].strip()
+        if book_id:
+            ids.add(book_id)
     return ids
 
 
@@ -603,8 +630,9 @@ def run(
     if not ebook_path.is_file():
         raise FileNotFoundError(f"缺少电子书库: {ebook_path}")
 
-    books_dir = Path(books_dir) if books_dir is not None else Path(BOOKS_DIR)
+    books_dir = Path(books_dir) if books_dir is not None else Path(WEIXIN_DIR)
     forbid_ids = load_forbid_ids(forbid_path)
+    download_dirs = iter_download_dirs(books_dir)
     downloaded_ids = load_downloaded_ids(books_dir)
     ebook_keys = load_ebook_title_keys(ebook_path)
     all_shelf_rows = load_shelf_lines(shelf_path)
@@ -707,6 +735,7 @@ def run(
     return {
         "books_dir": str(books_dir),
         "books_dir_exists": books_dir.is_dir(),
+        "download_dirs": [str(p) for p in download_dirs],
         "forbid_count": len(forbid_ids),
         "downloaded_count": len(downloaded_ids),
         "head_new_count": head_new_count,
@@ -735,6 +764,12 @@ def _print_report(result: dict) -> None:
         f"{'' if result['books_dir_exists'] else '（目录不存在，已跳过）'}"
     )
     print(f"books_dir: {result['books_dir']}")
+    download_dirs = result.get("download_dirs") or []
+    child_names = [Path(p).name for p in download_dirs[1:]]
+    if child_names:
+        print(f"  类型目录: {', '.join(child_names)}")
+    elif result["books_dir_exists"]:
+        print("  （无子目录，只扫该目录本身）")
     print(
         f"书架前 {result.get('head_new_count', 0)} 本规则: "
         f"{result.get('head_new_ids', 0)} 个 ID（不在 forbid 里的一律当新书）"
@@ -795,7 +830,10 @@ def main(argv: list[str] | None = None) -> int:
         "--books-dir",
         type=Path,
         default=None,
-        help=f"本地已导出目录（默认 {BOOKS_DIR}）",
+        help=(
+            "本地已导出根目录：扫描该目录及其下一层子目录中的 "
+            f"{{id}}_*.json（默认 {WEIXIN_DIR}）"
+        ),
     )
     parser.add_argument(
         "--head-new-count",

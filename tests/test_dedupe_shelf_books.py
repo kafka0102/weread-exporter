@@ -238,6 +238,24 @@ class TestParseAndLoad(unittest.TestCase):
             (d / "nounderscore.json").write_text("{}", encoding="utf-8")
             self.assertEqual(load_downloaded_ids(d), {"bid1", "bid2"})
 
+    def test_load_downloaded_ids_scans_type_subdirs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in ("books", "literature", "law"):
+                (root / name).mkdir()
+            (root / "books" / "bid1_诗.json").write_text("{}", encoding="utf-8")
+            (root / "literature" / "bid2_文.json").write_text("{}", encoding="utf-8")
+            (root / "law" / "bid3_法.json").write_text("{}", encoding="utf-8")
+            (root / "bid4_根目录.json").write_text("{}", encoding="utf-8")
+            (root / "literature" / "nounderscore.json").write_text("{}", encoding="utf-8")
+            nested = root / "books" / "nested"
+            nested.mkdir()
+            (nested / "bid5_深.json").write_text("{}", encoding="utf-8")
+            hidden = root / ".cache"
+            hidden.mkdir()
+            (hidden / "bid6_藏.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(load_downloaded_ids(root), {"bid1", "bid2", "bid3", "bid4"})
+
     def test_load_ebook_title_keys(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "ebook.json"

@@ -209,6 +209,8 @@ data/
     └── <book_id>_<书名>.json    # 文学类型；BOOKS_DIR_LITERATURE/--out-dir 可改
 ```
 
+去重（`python dedupe_shelf_books.py`）把 `~/data/weixin/` 下一层每个子目录里的 `{book_id}_*.json` 都视为已下载，不限于 `books/`。以后新增的类型目录放在同一层即可，无需再改扫描名单。根目录由 `WEIXIN_DIR` 或 `--books-dir` 指定。
+
 JSON 顶层字段：`id, title, author, press, publication_date, isbn, word_count, body`；
 `body[]` 为 `chapter_name, chapter_id(ch_0001…), content(纯文本), has_content`。
 拿不到的出版社/出版日/ISBN 写空串；`word_count` 为各章纯文本字数之和。

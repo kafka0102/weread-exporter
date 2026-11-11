@@ -89,6 +89,10 @@ DEFAULT_BOOKS_DIR_RAW = "~/data/weixin/books"
 BOOKS_DIR = env_path("BOOKS_DIR", DEFAULT_BOOKS_DIR_RAW)
 DEFAULT_BOOKS_DIR_LITERATURE_RAW = "~/data/weixin/literature"
 BOOKS_DIR_LITERATURE = env_path("BOOKS_DIR_LITERATURE", DEFAULT_BOOKS_DIR_LITERATURE_RAW)
+# 已导出电子书的根目录。类型子目录（books、literature，以及以后新增的）都放在这里。
+# 去重扫描该目录的下一层，不把每个类型目录写死。
+DEFAULT_WEIXIN_DIR_RAW = "~/data/weixin"
+WEIXIN_DIR = env_path("WEIXIN_DIR", DEFAULT_WEIXIN_DIR_RAW)
 
 # 阅读器视口：0 表示自动匹配本机「最大单块屏幕」可用逻辑像素。
 # 多显示器时不会使用虚拟桌面并集（避免窗口又高又怪、落在笔记本小屏上）。
