@@ -15,8 +15,23 @@ import export_precise
 
 
 def bilingual_catalog():
-    """造《苏东坡说》形状的目录：主段（含卷名「译文」）+ 整段重复的后段。"""
-    stories = ["家族往事", "高祖父拒学法术", "祖父豁达不羁", "结发妻子王弗"]
+    """造《苏东坡说》形状的目录：主段（含卷名「译文」）+ 整段重复的后段。
+
+    后段必须盖住前文大部分章名才算整卷重排。故事太少、文前项太多时，
+    覆盖率不够，会被当成「书末碰巧几条旧名」（万寿寺那种）而拒绝。
+    """
+    stories = [
+        "家族往事",
+        "高祖父拒学法术",
+        "祖父豁达不羁",
+        "外曾祖父的神异故事",
+        "外祖父的奇遇",
+        "父亲的朋友",
+        "母亲的家乡",
+        "童年旧事",
+        "少年求学",
+        "结发妻子王弗",
+    ]
     main = ["扉页", "版权信息", "写在前面", "文前", "译文"] + stories
     tail = ["原文"] + stories
     return main + tail
@@ -26,7 +41,6 @@ class TestRepeatSectionStart(unittest.TestCase):
     def test_detects_volume_repeated_tail(self):
         catalog = bilingual_catalog()
         self.assertEqual(catalog[4], "译文")
-        self.assertEqual(catalog.index("原文"), 9)
         self.assertEqual(
             export_precise.repeat_section_start(catalog), catalog.index("原文"))
 
@@ -38,6 +52,23 @@ class TestRepeatSectionStart(unittest.TestCase):
     def test_ignores_catalog_without_repeat_tail(self):
         catalog = ["扉页", "迎神", "奠币", "酌献", "送神"]
         self.assertIsNone(export_precise.repeat_section_start(catalog))
+
+    def test_ignores_repeated_subsection_numbers(self):
+        """每章下重复的「一/二/三」不是整段重排的后卷（万寿寺）。
+
+        历史事故：走到「第八章」时后三条都是旧名，被当成后卷起点裁掉，
+        第七章变成目录末项，顶栏再显示「一」就判定章节失同步。
+        """
+        catalog = ["扉页", "版权信息", "说明"]
+        for name in ("第一章", "第二章", "第三章", "第四章",
+                     "第五章", "第六章", "第七章", "第八章"):
+            catalog.extend((name, "一", "二", "三"))
+        self.assertIsNone(export_precise.repeat_section_start(catalog))
+        view = export_precise.session_catalog_view(catalog, 0)
+        self.assertIn("第八章", view)
+        self.assertEqual(view[-1], "第八章")
+        self.assertFalse(export_precise.is_last_catalog_chapter("第七章", view))
+        self.assertTrue(export_precise.is_last_catalog_chapter("第八章", view))
 
 
 class TestSessionCatalogView(unittest.TestCase):

@@ -375,6 +375,65 @@ class TestCatalogAlignedProgress(unittest.TestCase):
                 (2, "张志和"),
             )
 
+    def test_repeated_enumerator_subsections_skip_to_next_chapter(self):
+        """父章后的「一/二/三」已并进父章时，续传落到下一本新章，而不是退回「一」。"""
+        catalog = ["扉页"]
+        for name in ("第一章", "第二章", "第三章", "第四章"):
+            catalog.extend((name, "一", "二", "三"))
+        chapters = [
+            ("扉页", "封面"),
+            ("第一章", "章一首"),
+            ("一", "节一"),
+            ("二", "节二"),
+            ("三", "节三"),
+            ("第二章", "章二正文，含并进来的小节"),
+            ("第三章", "章三正文"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            md_dir = write_book_dir(tmp, chapters, catalog)
+            # 第三章对齐到目录里的第三章，其后是重复的「一/二/三」再加第四章
+            self.assertEqual(
+                export_precise.disk_resume_target(md_dir, catalog),
+                (catalog.index("第四章"), "第四章"),
+            )
+            self.assertFalse(
+                export_precise.is_disk_export_complete(md_dir, catalog)
+            )
+
+    def test_trailing_enumerator_subsections_count_as_complete(self):
+        """最后一章之后只剩重复序号小节：正文已并进末章，全书完成。"""
+        catalog = ["扉页"]
+        for name in ("第一章", "第二章", "第三章"):
+            catalog.extend((name, "一", "二", "三"))
+        chapters = [
+            ("第一章", "甲"),
+            ("一", "乙"),
+            ("二", "丙"),
+            ("三", "丁"),
+            ("第二章", "戊"),
+            ("第三章", "己"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            md_dir = write_book_dir(tmp, chapters, catalog)
+            self.assertTrue(
+                export_precise.is_disk_export_complete(md_dir, catalog)
+            )
+            self.assertEqual(
+                export_precise.disk_resume_target(md_dir, catalog),
+                (None, None),
+            )
+
+    def test_cipai_run_is_not_skipped_as_enumerator(self):
+        """一长串同名词牌不是序号小节，续传仍停在下一次出现的那一首。"""
+        catalog = ["序", "浣溪沙", "菩萨蛮", "浣溪沙", "浣溪沙", "水调歌头"]
+        chapters = [("序", "甲"), ("浣溪沙", "乙"), ("菩萨蛮", "丙")]
+        with tempfile.TemporaryDirectory() as tmp:
+            md_dir = write_book_dir(tmp, chapters, catalog)
+            self.assertEqual(
+                export_precise.disk_resume_target(md_dir, catalog),
+                (3, "浣溪沙"),
+            )
+
 
 class TestFillCandidates(unittest.TestCase):
     """补漏候选分类：同名章已在磁盘的当「并章项」，不自动补抓。

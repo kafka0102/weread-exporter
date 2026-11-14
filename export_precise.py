@@ -1521,13 +1521,29 @@ def dedupe_catalog_titles(titles) -> list[str]:
 # 168 项 = 前 86 项 + 重排的 81 项）。后段至少这么多行才当整段重复处理，避免把
 # 书末恰好同名的两三项（词牌重复的曲选、后记的小节）误当新卷。
 REPEAT_SECTION_MIN_ROWS = 3
+# 后段还得盖住前文大部分章名，才算「整卷重排」。只要求「后面剩下的行都见过」
+# 会误伤每章都重复小节名的书：万寿寺走到「第八章」时，后面只剩「一/二/三」，
+# 这三条前文都出现过，于是第八章被当成后卷起点裁掉，第七章变成目录末项，
+# 顶栏再显示「一」就被「越位灌末章」防护判成失同步，连着重开 7 次后失败。
+REPEAT_SECTION_MIN_COVERAGE = 0.6
+# 父章下面反复出现的小节序号（「一/二/三」「1/2/3」「01/02」）。会话按标题去重
+# 时会把它们并进父章；续传若仍跳到这些序号上，会退回前文的同名项。
+_ENUMERATOR_TITLE_RE = re.compile(
+    r"^(?:[0-9]{1,3}|[一二三四五六七八九十]+)$"
+)
+# 同一序号至少出现这么多次，才当「每章重复的小节」而不是独立成章的「一」「二」
+MERGED_ENUMERATOR_MIN_OCCURRENCES = 3
+# 父章之后、下一本新章之前，允许跳过的小节序号行数
+MERGED_ENUMERATOR_LOOKAHEAD = 12
 
 
 def repeat_section_start(catalog_titles, *, min_rows=REPEAT_SECTION_MIN_ROWS):
     """目录里「整段重复前文」的后段起点下标；没有这样的后段返回 None。
 
-    从下标 p 起（p 及其后全部项）都能在 p 之前找到同名项、且不少于 min_rows 项时，
-    p 就是后段起点：p 本身通常是卷名（「原文」），其后是同名重排的篇名。
+    下标 p 之后的全部项都能在 p 之前找到同名项、不少于 min_rows 项，并且这些
+    项盖住前文大部分章名时，p 就是后段起点。p 本身通常是新的卷名（「原文」），
+    其后是同名重排的篇名。只剩几条已经见过的小节名（万寿寺的「一/二/三」）
+    不算整段重复。
     同名判定用 `chapter_title_match_key`（与续传对齐同一口径）。
     """
     titles = list(catalog_titles or [])
@@ -1537,11 +1553,112 @@ def repeat_section_start(catalog_titles, *, min_rows=REPEAT_SECTION_MIN_ROWS):
     seen: set[str] = set()
     for p, key in enumerate(keys):
         rest = keys[p + 1 :]
-        if key and len(rest) >= min_rows and all(k in seen for k in rest):
+        if (
+            key
+            and len(rest) >= min_rows
+            and all(k in seen for k in rest)
+            and repeat_suffix_covers_prefix(keys[:p], rest)
+        ):
             return p
         if key:
             seen.add(key)
     return None
+
+
+def repeat_suffix_covers_prefix(prefix_keys, rest_keys, *, min_coverage=None) -> bool:
+    """后段是否在重排前文的大部分章名，而不只是几条反复出现的小节名。"""
+    if min_coverage is None:
+        min_coverage = REPEAT_SECTION_MIN_COVERAGE
+    prefix = {k for k in (prefix_keys or []) if k}
+    if not prefix:
+        return False
+    rest = {k for k in (rest_keys or []) if k}
+    if not rest:
+        return False
+    return len(prefix & rest) / len(prefix) >= float(min_coverage)
+
+
+def is_enumerator_subsection_title(title: str) -> bool:
+    """是否为「一 / 3 / 01」这种纯序号小节名。"""
+    t = normalize_catalog_title(title)
+    return bool(t) and bool(_ENUMERATOR_TITLE_RE.match(t))
+
+
+def _catalog_title_counts(catalog_titles) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for raw in catalog_titles or []:
+        key = chapter_title_match_key(raw)
+        if not key:
+            continue
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def is_repeated_enumerator_title(title: str, counts) -> bool:
+    """目录里反复出现的序号小节（并进父章），不是只出现一两次的独立章。"""
+    if not is_enumerator_subsection_title(title):
+        return False
+    key = chapter_title_match_key(title)
+    if not key:
+        return False
+    return int((counts or {}).get(key, 0)) >= MERGED_ENUMERATOR_MIN_OCCURRENCES
+
+
+def next_catalog_index_after_progress(catalog_titles, progress_idx):
+    """进度之后该续传的目录下标；已经到末尾则返回 None。
+
+    默认就是下一项。若下一项起是一串「每章都有的序号小节」，而短窗口内接着
+    一个没出现过的新章名，则跳到那个新章：这些序号在会话里已经并进父章，
+    再跳回去只会命中前文的同名项。窗口里看不到新章名（一长串同名词牌）时不跳。
+    """
+    titles = list(catalog_titles or [])
+    try:
+        pos = int(progress_idx)
+    except (TypeError, ValueError):
+        return None
+    start = pos + 1
+    if start < 0 or start >= len(titles):
+        return None
+    counts = _catalog_title_counts(titles)
+    keys = [chapter_title_match_key(t) for t in titles]
+    seen = {k for k in keys[:start] if k}
+    limit = min(len(titles), start + MERGED_ENUMERATOR_LOOKAHEAD)
+    new_at = None
+    for i in range(start, limit):
+        key = keys[i]
+        if key and key not in seen:
+            new_at = i
+            break
+    if new_at is None or new_at == start:
+        return start
+    for i in range(start, new_at):
+        if keys[i] not in seen or not is_repeated_enumerator_title(titles[i], counts):
+            return start
+    return new_at
+
+
+def rest_is_merged_enumerator_tail(catalog_titles, progress_idx) -> bool:
+    """进度之后是否只剩已并进父章的重复序号小节。
+
+    万寿寺目录在「第八章」后还有「一/二/三」。正文已经随第八章落盘，
+    不能再把这三条当成未导出的正文章，否则全书永远收不了尾。
+    """
+    titles = list(catalog_titles or [])
+    try:
+        pos = int(progress_idx)
+    except (TypeError, ValueError):
+        return False
+    if pos < 0 or pos + 1 >= len(titles):
+        return False
+    counts = _catalog_title_counts(titles)
+    keys = [chapter_title_match_key(t) for t in titles]
+    seen = {k for k in keys[: pos + 1] if k}
+    for title, key in zip(titles[pos + 1 :], keys[pos + 1 :]):
+        if not key or key not in seen:
+            return False
+        if not is_repeated_enumerator_title(title, counts):
+            return False
+    return True
 
 
 def session_anchor_index(md_dir, catalog_positions):
@@ -2306,18 +2423,24 @@ def disk_catalog_progress(md_dir, catalog_titles):
 
 
 def disk_next_catalog_target(md_dir, catalog_titles):
-    """磁盘进度之后的下一章 → (目录序号, 章名)；已到目录末尾返回 None。"""
+    """磁盘进度之后的下一章 → (目录序号, 章名)；已到目录末尾返回 None。
+
+    父章后若只隔着反复出现的序号小节（「一/二/三」），跳到下一本新章，
+    避免续传退回前文的同名项。
+    """
     progress = disk_catalog_progress(md_dir, catalog_titles)
     if not progress:
         return None
-    pos = progress[0]
-    if pos + 1 >= len(catalog_titles):
+    if rest_is_merged_enumerator_tail(catalog_titles, progress[0]):
         return None
-    return pos + 1, catalog_titles[pos + 1]
+    nxt = next_catalog_index_after_progress(catalog_titles, progress[0])
+    if nxt is None or nxt >= len(catalog_titles):
+        return None
+    return nxt, catalog_titles[nxt]
 
 
 def is_disk_export_complete(md_dir, catalog_titles) -> bool:
-    """已落盘产物是否已推进到目录末尾（其后仅剩无正文项也算完成）。
+    """已落盘产物是否已推进到目录末尾（其后仅剩无正文项或已并进父章的序号小节也算完成）。
 
     与 `is_export_complete_after` 同义，区别是按目录对齐定位进度：末章名
     与前面某章同名时，不会被「同名第一项」判成「还没抓到」，也就不会把
@@ -2329,7 +2452,9 @@ def is_disk_export_complete(md_dir, catalog_titles) -> bool:
     rest = catalog_titles[progress[0] + 1 :]
     if not rest:
         return True
-    return all(is_non_content_catalog_title(t) for t in rest)
+    if all(is_non_content_catalog_title(t) for t in rest):
+        return True
+    return rest_is_merged_enumerator_tail(catalog_titles, progress[0])
 
 
 def disk_resume_target(md_dir, catalog_titles, fallback_title: str = ""):
