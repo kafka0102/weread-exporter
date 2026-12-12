@@ -263,6 +263,27 @@ asyncio.run(main())
 - 导出速度受翻页等待限制，约每页 1-2 秒
 - 书架抓取的 DOM 选择器为通用推断；若微信读书改版导致 `id`/`title` 抓取为空，仍可依赖接口拦截兜底 `author`，必要时按实际 DOM 调整 `fetch_shelf.py` 中的 `EXTRACT_BOOKS_JS`
 
+## 扩展：磁盘清理建议
+
+`disk_usage_audit.py` 会只读扫描缓存、长期未用 App、卸载遗留、代码仓库及其构建产物，生成按风险分级的清单：
+
+```bash
+python disk_usage_audit.py scan
+python disk_usage_audit.py scan --repo-root ~/workspace --include-old-files
+```
+
+报告写入 `.scratch/disk-audit/latest.{md,json}`。确认报告中的 ID 后，先做 dry-run：
+
+```bash
+python disk_usage_audit.py cleanup \
+  --report .scratch/disk-audit/latest.json \
+  --select <ID> --select <ID>
+```
+
+去掉 dry-run 时默认只移到 `~/.Trash/disk-cleanup-*`；真正永久删除需显式传
+`--execute --action delete --allow-permanent-delete`。完整流程见
+`.agents/skills/disk-cleanup-advisor/SKILL.md`。
+
 ## 工作流程
 
 ```
