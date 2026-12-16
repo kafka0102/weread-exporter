@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -49,10 +51,36 @@ class TestExportPreciseCli(unittest.TestCase):
         self.assertFalse(args.force_single_page)
 
     def test_parse_args_prefer_largest_screen_required(self):
-        with self.assertRaises(SystemExit):
-            export_precise.parse_args([])
-        with self.assertRaises(SystemExit):
-            export_precise.parse_args(["abc123"])
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                export_precise.parse_args(["abc123"])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_parse_args_empty_prints_help_and_exits_zero(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as cm:
+                export_precise.parse_args([])
+        self.assertEqual(cm.exception.code, 0)
+        out = buf.getvalue()
+        for token in (
+            "usage:",
+            "positional arguments",
+            "--force",
+            "--book-type",
+            "--fill-missing",
+            "--prefer-largest-screen",
+            "使用示例",
+        ):
+            self.assertIn(token, out)
+
+    def test_parse_args_help_includes_examples(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            with self.assertRaises(SystemExit) as cm:
+                export_precise.parse_args(["--help"])
+        self.assertEqual(cm.exception.code, 0)
+        self.assertIn("使用示例", buf.getvalue())
 
     def test_parse_args_can_prefer_laptop_screen(self):
         args = export_precise.parse_args(["abc123", "--no-prefer-largest-screen"])

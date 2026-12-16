@@ -6841,8 +6841,31 @@ async def export_batch(
 
 
 def parse_args(argv=None):
+    examples = """使用示例:
+  # 导出单本（支持 book_id 或阅读器 URL；必须指定屏幕参数）
+  python export_precise.py <book_id> --prefer-largest-screen
+  python export_precise.py https://weread.qq.com/web/reader/<book_id> --prefer-largest-screen
+
+  # 批量导出 data/new_books.txt（或用 --list 指定清单）
+  python export_precise.py --prefer-largest-screen
+  python export_precise.py --list data/new_books.txt --prefer-largest-screen
+
+  # 指定电子书类型（默认 poetry/诗歌；可选 literature/文学）
+  python export_precise.py <book_id> --book-type literature --prefer-largest-screen
+
+  # 强制重导已存在的书 / 下载插图 / 无头模式
+  python export_precise.py <book_id> --force --download-images --prefer-largest-screen
+  python export_precise.py <book_id> --headless --prefer-largest-screen
+
+  # 仅补漏：基于已有 output/<book_id>/ 补抓缺章并重建 JSON
+  python export_precise.py <book_id> --fill-missing --prefer-largest-screen
+
+  # 使用笔记本内建屏或自定义视口
+  python export_precise.py <book_id> --no-prefer-largest-screen --reader-width 1470 --reader-height 900"""
     parser = argparse.ArgumentParser(
         description="微信读书导出为兼容 dedao/json 的书稿 JSON（并保留 md 中间产物）",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=examples,
     )
     parser.add_argument(
         "book",
@@ -6933,7 +6956,11 @@ def parse_args(argv=None):
             "或笔记本内建屏（--no-prefer-largest-screen）；必须显式指定"
         ),
     )
-    args = parser.parse_args(argv)
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    if not raw_argv:
+        parser.print_help()
+        parser.exit(0)
+    args = parser.parse_args(raw_argv)
     if args.out_dir is None:
         args.out_dir = str(book_type_dir(args.book_type))
     if args.prefer_largest_screen is None:
